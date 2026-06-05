@@ -54,5 +54,13 @@
     "cor_rgb": [0, 0, 0],
     "tempo_animacao_segundos": 5.0,
     "descricao": "Estica a própria sombra para prender o oponente."
+  },
+  "HENGE NO JUTSU": {
+    "nome_amigavel": "Transformação",
+    "sequencia": ["INU", "I", "TORA"],
+    "elemento": "Ilusão",
+    "cor_rgb": [255, 255, 255],
+    "tempo_animacao_segundos": 2.0,
+    "descricao": "O usuário assume a forma de outra pessoa ou objeto."
   }
 }

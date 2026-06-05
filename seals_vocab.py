@@ -1,3 +1,6 @@
+import os
+# Impede que o OpenMP tente carregar múltiplas instâncias
+os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 from enum import Enum
 
 class HandSeal(str, Enum):

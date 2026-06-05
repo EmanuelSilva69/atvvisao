@@ -1,208 +1,198 @@
+import os
+# Impede que o OpenMP tente carregar múltiplas instâncias
+os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+
 import cv2
-import mediapipe as mp
 import numpy as np
 import time
+import pickle
+import warnings # <-- NOVO IMPORT
 from collections import deque
+from huggingface_hub import hf_hub_download
+from easy_ViTPose import VitInference
+from ultralytics import YOLO
 
-# Importações dos nossos módulos personalizados
 from seals_vocab import HandSeal
 from db_manager import DatabaseManager
 
-# ==============================================================================
-# FUNDAMENTAÇÃO TEÓRICA E DOCUMENTAÇÃO DA ARQUITETURA
-# ==============================================================================
-"""
-ARQUITETURA DO SISTEMA: MOTOR DE JUTSUS INTEGRADO
+# <-- NOVA LINHA PARA SILENCIAR O SPAM -->
+warnings.filterwarnings("ignore", category=UserWarning, module="sklearn")
 
-Esta é a versão de produção do motor, integrada ao banco de dados externo (JSON)
-e ao vocabulário tipado (Enum). 
+from seals_vocab import HandSeal
+from db_manager import DatabaseManager
 
-Vantagens desta atualização:
-1. Desacoplamento de Dados: Nenhuma sequência ou nome de jutsu está hardcoded aqui.
-2. Tipagem Segura: O uso do HandSeal(Enum) garante que erros de digitação não 
-   quebrem o Sequence Matching.
-3. UI Dinâmica: As cores, tempos de duração e nomes da interface são injetados 
-   em tempo de execução pelo JSON.
-"""
-# ==============================================================================
-""" versão antiga do HandSealDetector, mantida para referência e comparação
 class HandSealDetector:
-    """Responsável por processar a mão e classificar o selo atual usando Enums."""
+    """Responsável por processar a imagem com ViTPose e classificar com Random Forest"""
     def __init__(self):
-        self.mp_hands = mp.solutions.hands
-        self.hands = self.mp_hands.Hands(
-            static_image_mode=False,
-            max_num_hands=1,
-            min_detection_confidence=0.7,
-            min_tracking_confidence=0.7
+        print("[*] Carregando Engine SOTA na GPU...")
+        caminho_vitpose = hf_hub_download(repo_id="JunkyByte/easy_ViTPose", filename="torch/wholebody/vitpose-b-wholebody.pth")
+        YOLO("yolov8s.pt") 
+        
+        self.pose_estimator = VitInference(
+            model=caminho_vitpose,
+            yolo="yolov8s.pt",
+            model_name='b',
+            dataset='wholebody',
+            yolo_size=320,
+            is_video=True,
+            device="cuda"
         )
-        self.mp_draw = mp.solutions.drawing_utils
-
-    def process_frame(self, frame):
-        rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        return self.hands.process(rgb_frame)
-
-    def classify_seal(self, hand_landmarks):
-        """
-        Classificador Heurístico Simples adaptado para leitura de uma única mão.
-        Retorna o objeto HandSeal.
-        """
-        fingers_up = []
-        tips = [8, 12, 16, 20]
-        pips = [6, 10, 14, 18]
-
-        for tip, pip in zip(tips, pips):
-            if hand_landmarks.landmark[tip].y < hand_landmarks.landmark[pip].y:
-                fingers_up.append(1)
-            else:
-                fingers_up.append(0)
         
-        # Mapeamento Heurístico
-        if fingers_up == [1, 1, 1, 1]: return HandSeal.SARU
-        if fingers_up == [0, 0, 0, 0]: return HandSeal.I
-        if fingers_up == [1, 1, 0, 0]: return HandSeal.TORA
-        if fingers_up == [1, 0, 0, 1]: return HandSeal.UMA
-        if fingers_up == [1, 0, 0, 0]: return HandSeal.USHI
-        if fingers_up == [0, 0, 0, 1]: return HandSeal.U
-        if fingers_up == [0, 1, 1, 0]: return HandSeal.NE
-        if fingers_up == [1, 1, 1, 0]: return HandSeal.JUUJI
-        
-        return HandSeal.DESCONHECIDO
-"""
-class HandSealDetector:
-    """Responsável por processar a mão e classificar o selo atual usando IA."""
-    def __init__(self):
-        self.mp_hands = mp.solutions.hands
-        self.hands = self.mp_hands.Hands(
-            static_image_mode=False,
-            max_num_hands=1,
-            min_detection_confidence=0.7,
-            min_tracking_confidence=0.7
-        )
-        self.mp_draw = mp.solutions.drawing_utils
-        
-        # Carrega o modelo de Machine Learning
         try:
-            with open("modelo_jutsus.pkl", 'rb') as f:
-                self.model = pickle.load(f)
+            with open("modelo_jutsus_vitpose.pkl", 'rb') as f:
+                self.ml_model = pickle.load(f)
+            print("[*] Modelo de IA (Random Forest) carregado com sucesso!")
         except FileNotFoundError:
-            print("[!] ERRO CRÍTICO: modelo_jutsus.pkl não encontrado. Rode o model_trainer.py primeiro!")
-            self.model = None
+            print("[!] ERRO: modelo_jutsus_vitpose.pkl não encontrado.")
+            self.ml_model = None
 
     def process_frame(self, frame):
-        rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        return self.hands.process(rgb_frame)
+        # O ViTPose retorna os keypoints (esqueleto) em formato de dicionário
+        return self.pose_estimator.inference(frame)
 
-    def classify_seal(self, hand_landmarks):
-        """Usa a IA treinada (Random Forest) para classificar a mão"""
-        if not self.model:
-            return HandSeal.DESCONHECIDO
+    def draw_skeleton(self):
+        # Usa o renderizador otimizado do easy_ViTPose
+        img = self.pose_estimator.draw(show_yolo=False)
+        return np.ascontiguousarray(img)
 
-        # Extrai os 63 pontos (x,y,z) da mão
+    def classify_seal(self, keypoints):
+        """Extrai os pontos espaciais e alimenta a Inteligência Artificial"""
+        if not self.ml_model or not keypoints or not isinstance(keypoints, dict):
+            return HandSeal.DESCONHECIDO, None
+
+        # Extrai a matriz da primeira pessoa detectada ignorando a chave (ID)
+        pessoa_kpts = list(keypoints.values())[0]
+        
+        # Blindagem: Garante que a IA detectou o corpo inteiro antes de extrair as mãos
+        if not isinstance(pessoa_kpts, np.ndarray) or pessoa_kpts.shape[0] < 133:
+            return HandSeal.DESCONHECIDO, None
+
+        maos = pessoa_kpts[91:133] # Filtra apenas as mãos
+        
+        # Ponto central para renderizar a UI (usamos o pulso direito - índice 21 local)
+        x_c, y_c, _ = maos[21]
+        hand_center = (int(x_c), int(y_c))
+        
         row_data = []
-        for landmark in hand_landmarks.landmark:
-            row_data.extend([landmark.x, landmark.y, landmark.z])
+        for ponto in maos:
+            x, y, _ = ponto # Ignoramos a confiança
+            row_data.extend([x, y])
         
-        # Pede para a IA prever qual é o selo
-        previsao = self.model.predict([row_data])[0]
+        # ==========================================
+        # NOVO: FILTRO DE CONFIANÇA (ANTI-OVERFLOW)
+        # ==========================================
+        probabilidades = self.ml_model.predict_proba([row_data])[0]
+        confianca_maxima = np.max(probabilidades)
+        LIMITE_CONFIANCA = 0.75 # A IA precisa ter 75% de certeza
         
-        # Converte a string de volta para o Enum
+        if confianca_maxima < LIMITE_CONFIANCA:
+            return HandSeal.DESCONHECIDO, hand_center
+            
+        previsao = self.ml_model.classes_[np.argmax(probabilidades)]
+        
         try:
-            return HandSeal[previsao]
-        except KeyError:
-            return HandSeal.DESCONHECIDO
+            # Garante compatibilidade seja o modelo retornando o nome (str) ou o valor numérico
+            if isinstance(previsao, str):
+                return HandSeal[previsao.upper()], hand_center
+            else:
+                return HandSeal(previsao), hand_center
+        except (KeyError, ValueError):
+            return HandSeal.DESCONHECIDO, hand_center
+
 class JutsuEngine:
-    """Gerencia a Máquina de Estados, consome o JSON e testa os combos."""
+    """Gerencia a Máquina de Estados e os combos"""
     def __init__(self):
-        # Aumentado para 7 para permitir jutsus longos como Invocação
         self.buffer = deque(maxlen=7) 
         self.last_seal = None
         self.last_detect_time = 0
-        self.cooldown = 0.8 # Reduzido ligeiramente para fluidez nos selos
+        self.cooldown = 3.0 # <-- DELAY DE 3 SEGUNDOS AQUI (mude para 4.0 se preferir)
         
-        # Carrega o banco de dados dinamicamente!
-        self.jutsus = DatabaseManager.load_jutsus("jutsu_db.json")
-        if not self.jutsus:
-            print("[!] AVISO CRÍTICO: Banco de Jutsus não carregado ou vazio.")
-        
+        # O DatabaseManager deve retornar um dict simples carregado do JSON
+        self.jutsus = DatabaseManager.load_jutsus("jutsu_db.json") if hasattr(DatabaseManager, 'load_jutsus') else {}
         self.active_jutsu_data = None
         self.jutsu_trigger_time = 0
 
     def update_buffer(self, current_seal):
-        # Ignora se não há mão ou se o selo é "Desconhecido"
+        # Se for DESCONHECIDO, ignora
         if not current_seal or current_seal == HandSeal.DESCONHECIDO: 
             return None
 
         current_time = time.time()
         
-        # Debounce: Só adiciona se for diferente ou passou o tempo
-        if current_seal != self.last_seal or (current_time - self.last_detect_time) > self.cooldown:
-            self.buffer.append(current_seal)
-            self.last_seal = current_seal
-            self.last_detect_time = current_time
-            return self.check_combos()
-        return None
+        # ========================================================
+        # TRAVA ABSOLUTA: Ignora tudo durante os 3 segundos
+        # ========================================================
+        if (current_time - self.last_detect_time) < self.cooldown:
+            return None
+
+        # Se o delay já passou, adiciona o selo na lista!
+        self.buffer.append(current_seal)
+        self.last_seal = current_seal
+        self.last_detect_time = current_time
+        return self.check_combos()
 
     def check_combos(self):
-        """Verifica se a sequência atual do buffer bate com algum jutsu no JSON."""
-        # Extrai os valores em string (ex: "TORA") dos objetos Enum no buffer
-        buffer_tuple = tuple(seal.value for seal in self.buffer)
+        # Pega os nomes dos selos no buffer como uma lista. Ex: ['INU', 'I', 'TORA']
+        buffer_names = [seal.name for seal in self.buffer]
         
-        for length in range(1, len(buffer_tuple) + 1):
-            sub_seq = buffer_tuple[-length:] 
-            if sub_seq in self.jutsus:
-                # Armazena todo o dicionário do Jutsu (nome, cor, tempo, etc)
-                self.active_jutsu_data = self.jutsus[sub_seq]
-                self.jutsu_trigger_time = time.time()
-                self.buffer.clear() 
-                return self.active_jutsu_data
+        for length in range(1, len(self.buffer) + 1):
+            sub_seq_names = buffer_names[-length:] 
+            for nome_original, dados_jutsu in self.jutsus.items():
+                if dados_jutsu.get("sequencia") == sub_seq_names:
+                    self.active_jutsu_data = dados_jutsu
+                    self.active_jutsu_data["nome_original"] = nome_original
+                    self.jutsu_trigger_time = time.time()
+                    self.buffer.clear() 
+                    return self.active_jutsu_data
         return None
 
 class VisualFX:
-    """Gerencia renderização adaptada ao banco de dados dinâmico."""
     @staticmethod
-    def draw_ui(frame, fps, current_seal, buffer):
-        # Texto principal
+    def draw_ui(frame, fps, current_seal, buffer, engine_ref):
         cv2.putText(frame, f"FPS: {fps}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
-        
-        # Traduz o Enum atual para a interface do usuário
-        seal_display_name = HandSeal.get_ui_name(current_seal) if current_seal else 'Nenhuma mao'
+        seal_display_name = HandSeal.get_ui_name(current_seal) if current_seal and hasattr(HandSeal, 'get_ui_name') else (current_seal.name if current_seal else 'Nenhuma mao')
         cv2.putText(frame, f"Selo Atual: {seal_display_name}", (10, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 0), 2)
         
-        # Desenha o Buffer traduzindo cada Enum
-        buffer_str = " -> ".join([HandSeal.get_ui_name(s) for s in buffer])
+        buffer_str = " -> ".join([(HandSeal.get_ui_name(s) if hasattr(HandSeal, 'get_ui_name') else s.name) for s in buffer])
         cv2.putText(frame, f"Seq: [ {buffer_str} ]", (10, 110), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+
+        # Desenha o aviso de Delay se estiver ativo
+        tempo_passado = time.time() - engine_ref.last_detect_time
+        if tempo_passado < engine_ref.cooldown:
+            tempo_restante = engine_ref.cooldown - tempo_passado
+            cv2.putText(frame, f"AGUARDE... ({tempo_restante:.1f}s)", (10, 150), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
+        else:
+            cv2.putText(frame, "PRONTO PARA O PROXIMO SELO!", (10, 150), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
 
     @staticmethod
     def play_animation(frame, jutsu_data, center_point):
-        """Usa os dados do JSON para renderizar a interface correta."""
         h, w, _ = frame.shape
         
-        # Extrai dados do JSON
-        nome_amigavel = jutsu_data.get("nome_amigavel", "JUTSU DESCONHECIDO")
-        nome_original = jutsu_data.get("nome_original", "")
-        # Converte lista [B, G, R] do JSON em tupla exigida pelo OpenCV
-        cor_rgb = tuple(jutsu_data.get("cor_rgb", [255, 255, 255])) 
+        # Forçamos a conversão para string (str) para o OpenCV não reclamar
+        nome_amigavel = str(jutsu_data.get("nome_amigavel", "JUTSU DESCONHECIDO"))
+        nome_original = str(jutsu_data.get("nome_original", ""))
+        
+        # Forçamos as cores a serem inteiros nativos do Python
+        cor_rgb = tuple(int(c) for c in jutsu_data.get("cor_rgb", [255, 255, 255])) 
         
         cv2.putText(frame, "JUTSU ATIVADO!", (w//2 - 200, h//2 - 30), cv2.FONT_HERSHEY_COMPLEX, 1.5, (0, 0, 255), 4)
         cv2.putText(frame, nome_original, (w//2 - 200, h//2 + 30), cv2.FONT_HERSHEY_COMPLEX, 1.2, cor_rgb, 3)
         cv2.putText(frame, f"({nome_amigavel})", (w//2 - 200, h//2 + 70), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
         
         if center_point:
-            cv2.circle(frame, center_point, 100, cor_rgb, -1) # Círculo com cor do JSON
-            cv2.circle(frame, center_point, 120, (255, 255, 255), 5) # Aura
-
-# ==============================================================================
-# LOOP PRINCIPAL (MAIN)
-# ==============================================================================
+            # Garantimos que as coordenadas X e Y do círculo sejam inteiros
+            center_x, center_y = int(center_point[0]), int(center_point[1])
+            cv2.circle(frame, (center_x, center_y), 100, cor_rgb, -1) 
+            cv2.circle(frame, (center_x, center_y), 120, (255, 255, 255), 5)
 def main():
-    cap = cv2.VideoCapture(0)
+    cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
     
     detector = HandSealDetector()
     engine = JutsuEngine()
     fx = VisualFX()
     
     p_time = 0
+    is_analyzing = False # Controle de estado do sistema
 
     while cap.isOpened():
         ret, frame = cap.read()
@@ -211,45 +201,55 @@ def main():
         frame = cv2.flip(frame, 1)
         h, w, _ = frame.shape
         
-        results = detector.process_frame(frame)
-        current_seal = None
-        hand_center = None
-
-        if results.multi_hand_landmarks:
-            for hand_landmarks in results.multi_hand_landmarks:
-                detector.mp_draw.draw_landmarks(frame, hand_landmarks, detector.mp_hands.HAND_CONNECTIONS)
-                
-                # Classifica o selo retornando um objeto Enum Segura
-                current_seal = detector.classify_seal(hand_landmarks)
-                
-                cx = int(hand_landmarks.landmark[9].x * w)
-                cy = int(hand_landmarks.landmark[9].y * h)
-                hand_center = (cx, cy)
-        
-        # Atualiza a Máquina de Estados (Ignora DESCONHECIDO e Lida com o JSON)
-        engine.update_buffer(current_seal)
+        # 1. Inferência da Arquitetura (Sempre roda para mostrar o esqueleto)
+        keypoints = detector.process_frame(frame)
+        frame_desenhado = detector.draw_skeleton()
         
         c_time = time.time()
         fps = int(1 / (c_time - p_time)) if (c_time - p_time) > 0 else 0
         p_time = c_time
         
-        # Renderiza UI passando a lista real do buffer
-        fx.draw_ui(frame, fps, current_seal, list(engine.buffer))
-        
-        # Gerenciador de Animações lendo o timer dinâmico do JSON
-        if engine.active_jutsu_data:
-            tempo_max = engine.active_jutsu_data.get("tempo_animacao_segundos", 3.0)
+        # 2. Máquina de Estados
+        if is_analyzing:
+            # Classificação e Atualização
+            current_seal, hand_center = detector.classify_seal(keypoints)
+            engine.update_buffer(current_seal)
             
-            if (time.time() - engine.jutsu_trigger_time) < tempo_max:
-                target_point = hand_center if hand_center else (w//2, h//2)
-                # Passamos o dicionário inteiro do jutsu para a função de renderização
-                fx.play_animation(frame, engine.active_jutsu_data, target_point)
-            else:
-                engine.active_jutsu_data = None # Reseta após o tempo esgotar
+            # Interface e Efeitos
+            fx.draw_ui(frame_desenhado, fps, current_seal, list(engine.buffer), engine)
+            
+            if engine.active_jutsu_data:
+                tempo_max = engine.active_jutsu_data.get("tempo_animacao_segundos", 3.0)
+                if (time.time() - engine.jutsu_trigger_time) < tempo_max:
+                    target_point = hand_center if hand_center else (w//2, h//2)
+                    fx.play_animation(frame_desenhado, engine.active_jutsu_data, target_point)
+                else:
+                    engine.active_jutsu_data = None 
+        else:
+            # Tela de Espera
+            cv2.putText(frame_desenhado, f"FPS: {fps}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+            cv2.putText(frame_desenhado, "APERTE 'R' PARA INICIAR O TESTE", (w//2 - 300, h//2), 
+                        cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 255, 255), 3)
+
+        cv2.imshow('Naruto Jutsu Engine - ViTPose Edition', frame_desenhado)
         
-        cv2.imshow('Naruto Jutsu Engine', frame)
-        if cv2.waitKey(1) & 0xFF == ord('q'):
+        # 3. Controles
+        key = cv2.waitKey(1) & 0xFF
+        if key == ord('q'):
             break
+        elif key == ord('r') and not is_analyzing:
+            print("\n[PREPARAÇÃO] 5 segundos para o início da análise...")
+            # Contagem regressiva na tela
+            for i in range(5, 0, -1):
+                temp_frame = frame_desenhado.copy()
+                cv2.putText(temp_frame, f"INICIANDO EM: {i}", (w//2 - 150, h//2 + 60),
+                            cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 255), 4)
+                cv2.imshow('Naruto Jutsu Engine - ViTPose Edition', temp_frame)
+                cv2.waitKey(1000)
+            
+            is_analyzing = True
+            engine.buffer.clear()
+            print("[*] Análise Iniciada!")
 
     cap.release()
     cv2.destroyAllWindows()
