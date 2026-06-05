@@ -1,0 +1,58 @@
+{
+  "KATON: GOUKAKYUU NO JUTSU": {
+    "nome_amigavel": "Bola de Fogo",
+    "sequencia": ["SARU", "I", "UMA", "TORA"],
+    "elemento": "Fogo",
+    "cor_rgb": [0, 140, 255],
+    "tempo_animacao_segundos": 3.0,
+    "descricao": "Libera uma enorme esfera de chamas."
+  },
+  "CHIDORI": {
+    "nome_amigavel": "Mil Pássaros",
+    "sequencia": ["USHI", "U", "SARU"],
+    "elemento": "Raio",
+    "cor_rgb": [255, 255, 0],
+    "tempo_animacao_segundos": 2.5,
+    "descricao": "Concentra chakra elétrico visível na mão."
+  },
+  "KAGE BUNSHIN NO JUTSU": {
+    "nome_amigavel": "Clones das Sombras",
+    "sequencia": ["NE", "TORA", "JUUJI"],
+    "elemento": "Nenhum",
+    "cor_rgb": [200, 200, 200],
+    "tempo_animacao_segundos": 2.0,
+    "descricao": "Cria cópias físicas e reais do usuário."
+  },
+  "KUCHIYOSE NO JUTSU": {
+    "nome_amigavel": "Jutsu de Invocação",
+    "sequencia": ["I", "INU", "TORI", "SARU", "HITSUJI"],
+    "elemento": "Espaço-Tempo",
+    "cor_rgb": [50, 50, 50],
+    "tempo_animacao_segundos": 4.0,
+    "descricao": "Invoca animais ou objetos através de um contrato de sangue."
+  },
+  "SUITON: SUIJINHEKI": {
+    "nome_amigavel": "Parede de Água",
+    "sequencia": ["TORA", "MII", "TORA"],
+    "elemento": "Água",
+    "cor_rgb": [255, 144, 30],
+    "tempo_animacao_segundos": 3.0,
+    "descricao": "Cria uma barreira defensiva de água ao redor do usuário."
+  },
+  "DOTON: DORYUUHEKI": {
+    "nome_amigavel": "Parede de Estilo Terra",
+    "sequencia": ["TORA", "U", "I", "INU"],
+    "elemento": "Terra",
+    "cor_rgb": [34, 105, 139],
+    "tempo_animacao_segundos": 3.5,
+    "descricao": "Cospe lama que se solidifica em uma parede protetora."
+  },
+  "KAGE MANE NO JUTSU": {
+    "nome_amigavel": "Possessão das Sombras",
+    "sequencia": ["NE"],
+    "elemento": "Sombra",
+    "cor_rgb": [0, 0, 0],
+    "tempo_animacao_segundos": 5.0,
+    "descricao": "Estica a própria sombra para prender o oponente."
+  }
+}
